@@ -2,6 +2,7 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { z } from "zod";
 import { $ref } from "../../plugins/schemas.js";
 import cdpSchemas from "./cdp.schemas.js";
+import { CDPService } from "../../services/cdp/cdp.service.js";
 
 async function routes(server: FastifyInstance) {
   server.get(
@@ -43,7 +44,7 @@ async function routes(server: FastifyInstance) {
       reply: FastifyReply,
     ) => {
       const { url } = request.body;
-      const results = await server.cdpService.validateWCAG(url);
+      const results = await (server.cdpService as any).validateWCAG(url);
       return reply.send(results);
     },
   );

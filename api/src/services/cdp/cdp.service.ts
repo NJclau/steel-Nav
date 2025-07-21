@@ -6,7 +6,6 @@ import {
   FingerprintGeneratorOptions,
 } from "fingerprint-generator";
 import { FingerprintInjector } from "fingerprint-injector";
-import fs from "fs";
 import { IncomingMessage } from "http";
 import httpProxy from "http-proxy";
 import path from "path";
@@ -69,6 +68,28 @@ import { PluginManager } from "./plugins/core/plugin-manager.js";
 import { validateLaunchConfig, validateTimezone } from "./utils/validation.js";
 import axe from "axe-core";
 import fs from "fs/promises";
+import { register, Counter } from "prom-client";
+import CircuitBreaker from "opossum";
+import axios from "axios";
+import axiosRetry from "axios-retry";
+
+const steelWcagFallbackTotal = new Counter({
+  name: "steel_wcag_fallback_total",
+  help: "Total number of times WCAG validation fallback was used",
+  labelNames: ["rule"],
+});
+
+const axiosCallFn = async (url: string) => {
+  const response = await axios.get(url);
+  return response.data;
+};
+
+const breaker = new CircuitBreaker(axiosCallFn, {
+  timeout: 5000,
+  errorThresholdPercentage: 50,
+});
+
+axiosRetry(axios, { retries: 3 });
 
 export class CDPService extends EventEmitter {
   private logger: FastifyBaseLogger;
@@ -1336,12 +1357,12 @@ export class CDPService extends EventEmitter {
       const preferencesPath = getProfilePath(userDataDir, "Preferences");
       const defaultProfileDir = path.dirname(preferencesPath);
 
-      await fs.promises.mkdir(defaultProfileDir, { recursive: true });
+      await fs.mkdir(defaultProfileDir, { recursive: true });
 
       let existingPreferences = {};
 
       try {
-        const existingContent = await fs.promises.readFile(preferencesPath, "utf8");
+        const existingContent = await fs.readFile(preferencesPath, "utf8");
         existingPreferences = JSON.parse(existingContent);
       } catch (error) {
         this.logger.debug(`[CDPService] No existing preferences found, creating new: ${error}`);
@@ -1349,7 +1370,7 @@ export class CDPService extends EventEmitter {
 
       const mergedPreferences = deepMerge(existingPreferences, userPreferences);
 
-      await fs.promises.writeFile(preferencesPath, JSON.stringify(mergedPreferences, null, 2));
+      await fs.writeFile(preferencesPath, JSON.stringify(mergedPreferences, null, 2));
 
       this.logger.info(`[CDPService] User preferences written to ${preferencesPath}`);
     } catch (error) {

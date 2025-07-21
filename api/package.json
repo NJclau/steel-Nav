@@ -20,6 +20,7 @@
     }
   },
   "scripts": {
+    "prebuild": "rm -rf build",
     "start": "node ./build/index.js",
     "build": "tsc && npm run copy:templates && npm run copy:fingerprint",
     "copy:templates": "mkdir -p build/templates && cp -r src/templates/* build/templates/",

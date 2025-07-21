@@ -31,4 +31,8 @@ const browserInstancePlugin: FastifyPluginAsync = async (fastify, _options) => {
   });
 };
 
-export default fp(browserInstancePlugin, "5.x");
+export default fp(browserInstancePlugin, {
+  name: "browser-instance",
+  fastify: "5.x",
+  dependencies: [],
+});

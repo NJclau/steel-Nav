@@ -4,6 +4,7 @@ import fastifySensible from "@fastify/sensible";
 import steelBrowserPlugin from "./steel-browser-plugin.js";
 import { loggingConfig } from "./config.js";
 import { MB } from "./utils/size.js";
+import { register } from "prom-client";
 
 const HOST = process.env.HOST ?? "0.0.0.0";
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
@@ -28,6 +29,10 @@ const setupServer = async () => {
 const startServer = async () => {
   try {
     await setupServer();
+    server.get("/metrics", async (req, res) => {
+      res.raw.setHeader("Content-Type", register.contentType);
+      res.raw.end(await register.metrics());
+    });
     await server.listen({ port: PORT, host: HOST });
   } catch (err) {
     server.log.error(err);

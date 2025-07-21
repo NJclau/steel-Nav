@@ -31,8 +31,11 @@
     "@types/axe-core": "^2.0.2",
     "@types/lodash-es": "^4.17.12",
     "axe-core": "^4.10.3",
+    "axios-retry": "^4.5.0",
     "fastify": "^5.2.1",
     "husky": "^9.1.7",
-    "lodash-es": "^4.17.21"
+    "lodash-es": "^4.17.21",
+    "opossum": "^9.0.0",
+    "prom-client": "^15.1.3"
   }
 }

@@ -9,5 +9,3 @@ const ValidateWcagSchema = z.object({
 });
 
 export default { GetDevtoolsUrlSchema, ValidateWcagSchema };
-  GetDevtoolsUrlSchema,
-};

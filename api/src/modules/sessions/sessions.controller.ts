@@ -51,8 +51,9 @@ export const handleLaunchBrowserSession = async (
     });
 
     const iv = randomBytes(16);
+    const salt = randomBytes(16);
     const password = "password";
-    const key = (await promisify(scrypt)(password, "salt", 32)) as Buffer;
+    const key = (await promisify(scrypt)(password, salt, 32)) as Buffer;
     const cipher = createCipheriv("aes-256-gcm", key, iv);
     const encryptedData = Buffer.concat([
       cipher.update(JSON.stringify(session)),
