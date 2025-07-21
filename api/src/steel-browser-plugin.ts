@@ -18,6 +18,8 @@ import type { BrowserLauncherOptions } from "./types/browser.js";
 import { WebSocketHandler } from "./types/websocket.js";
 import { WebSocketRegistryService } from "./services/websocket-registry.service.js";
 import { SessionService } from "./services/session.service.js";
+import { QueueService } from "./services/queue.service.js";
+import { MetricsService } from "./services/metrics.service.js";
 
 // We need to redeclare any decorators from within the plugin that we want to expose
 declare module "fastify" {
@@ -26,6 +28,8 @@ declare module "fastify" {
     cdpService: CDPService;
     sessionService: SessionService;
     webSocketRegistry: WebSocketRegistryService;
+    queueService: QueueService;
+    metricsService: MetricsService;
     registerCDPLaunchHook: (hook: (config: BrowserLauncherOptions) => Promise<void> | void) => void;
     registerCDPShutdownHook: (
       hook: (config: BrowserLauncherOptions | null) => Promise<void> | void,
@@ -60,12 +64,23 @@ const steelBrowserPlugin: FastifyPluginAsync<SteelBrowserConfig> = async (fastif
   await fastify.register(customBodyParser);
   await fastify.register(browserSessionPlugin);
 
+  fastify.decorate("queueService", new QueueService(fastify.log));
+  fastify.decorate("metricsService", new MetricsService());
+
   // Routes
   await fastify.register(actionsRoutes, { prefix: "/v1" });
   await fastify.register(sessionsRoutes, { prefix: "/v1" });
   await fastify.register(cdpRoutes, { prefix: "/v1" });
   await fastify.register(seleniumRoutes);
   await fastify.register(filesRoutes, { prefix: "/v1" });
+  fastify.post("/v1/attestations", async (request, reply) => {
+    await fastify.queueService.addJob(request.body);
+    reply.send({ success: true });
+  });
+  fastify.get("/metrics", async (request, reply) => {
+    const metrics = await fastify.metricsService.getMetrics();
+    reply.send(metrics);
+  });
 };
 
 export default fp<SteelBrowserConfig>(steelBrowserPlugin, {

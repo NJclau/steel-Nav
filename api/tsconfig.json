@@ -2,9 +2,10 @@
   "compilerOptions": {
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
-    "module": "ESNext",
+    "module": "NodeNext",
     "target": "ESNext",
-    "moduleResolution": "node",
+    "moduleResolution": "NodeNext",
+    "isolatedModules": true,
     "skipLibCheck": true,
     "sourceMap": true,
     "outDir": "build",

@@ -15,7 +15,7 @@ export const server = fastify({
   disableRequestLogging: true,
 });
 
-const setupServer = async () => {
+export const setupServer = async () => {
   await server.register(fastifySensible);
   await server.register(fastifyCors, { origin: true });
   await server.register(steelBrowserPlugin, {
@@ -25,14 +25,17 @@ const setupServer = async () => {
   });
 };
 
-const startServer = async () => {
-  try {
-    await setupServer();
-    await server.listen({ port: PORT, host: HOST });
-  } catch (err) {
-    server.log.error(err);
-    process.exit(1);
+if (import.meta.url.startsWith('file:')) { // (A)
+  const modulePath = new URL(import.meta.url).pathname;
+  if (process.argv[1] === modulePath) { // (B)
+    setupServer().then(() => {
+      server.listen({ port: PORT, host: HOST }, (err, address) => {
+        if (err) {
+          console.error(err);
+          process.exit(1);
+        }
+        console.log(`Server listening at ${address}`);
+      });
+    });
   }
-};
-
-startServer();
+}
