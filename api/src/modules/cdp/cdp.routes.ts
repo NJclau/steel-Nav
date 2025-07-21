@@ -26,6 +26,27 @@ async function routes(server: FastifyInstance) {
       );
     },
   );
+
+  server.post(
+    "/wcag/validate",
+    {
+      schema: {
+        operationId: "validateWcag",
+        description: "Validate a URL against WCAG standards",
+        tags: ["CDP"],
+        summary: "Validate a URL against WCAG standards",
+        body: $ref("ValidateWcagSchema"),
+      },
+    },
+    async (
+      request: FastifyRequest<{ Body: z.infer<typeof cdpSchemas.ValidateWcagSchema> }>,
+      reply: FastifyReply,
+    ) => {
+      const { url } = request.body;
+      const results = await server.cdpService.validateWCAG(url);
+      return reply.send(results);
+    },
+  );
 }
 
 export default routes;

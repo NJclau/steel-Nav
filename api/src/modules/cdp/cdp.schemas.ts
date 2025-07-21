@@ -4,6 +4,10 @@ export const GetDevtoolsUrlSchema = z.object({
   pageId: z.string().optional(),
 });
 
-export default {
+const ValidateWcagSchema = z.object({
+  url: z.string().url(),
+});
+
+export default { GetDevtoolsUrlSchema, ValidateWcagSchema };
   GetDevtoolsUrlSchema,
 };

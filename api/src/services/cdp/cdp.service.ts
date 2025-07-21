@@ -67,6 +67,8 @@ import {
 import { BasePlugin } from "./plugins/core/base-plugin.js";
 import { PluginManager } from "./plugins/core/plugin-manager.js";
 import { validateLaunchConfig, validateTimezone } from "./utils/validation.js";
+import axe from "axe-core";
+import fs from "fs/promises";
 
 export class CDPService extends EventEmitter {
   private logger: FastifyBaseLogger;

@@ -4,6 +4,8 @@ import { getErrors } from "../../utils/errors.js";
 import { CreateSessionRequest, SessionDetails, SessionStreamRequest } from "./sessions.schema.js";
 import { CookieData } from "../../services/context/types.js";
 import { getUrl, getBaseUrl } from "../../utils/url.js";
+import { createCipheriv, randomBytes, scrypt } from "crypto";
+import { promisify } from "util";
 
 export const handleLaunchBrowserSession = async (
   server: FastifyInstance,
@@ -28,7 +30,7 @@ export const handleLaunchBrowserSession = async (
       userPreferences,
     } = request.body;
 
-    return await server.sessionService.startSession({
+    const session = await server.sessionService.startSession({
       sessionId,
       proxyUrl,
       userAgent,
@@ -47,6 +49,27 @@ export const handleLaunchBrowserSession = async (
       skipFingerprintInjection,
       userPreferences,
     });
+
+    const iv = randomBytes(16);
+    const password = "password";
+    const key = (await promisify(scrypt)(password, "salt", 32)) as Buffer;
+    const cipher = createCipheriv("aes-256-gcm", key, iv);
+    const encryptedData = Buffer.concat([
+      cipher.update(JSON.stringify(session)),
+      cipher.final(),
+    ]);
+
+    await server.redis.set(
+      `steel:session:${session.id}`,
+      JSON.stringify({
+        iv: iv.toString("hex"),
+        cipher: encryptedData.toString("hex"),
+      }),
+      "EX",
+      1800,
+    );
+
+    return session;
   } catch (e: unknown) {
     server.log.error("Failed lauching browser session", e);
     const error = getErrors(e);
