@@ -14,6 +14,7 @@ import {
   CreateSessionRequest,
   RecordedEvents,
   SessionStreamRequest,
+  SessionStreamQuery,
   SessionsScrapeRequest,
   SessionsScreenshotRequest,
   SessionsPDFRequest,
@@ -137,7 +138,7 @@ async function routes(server: FastifyInstance) {
   );
 
   server.get(
-    "/sessions/debug",
+    "/sessions/:sessionId/debug",
     {
       onRequest: [],
       schema: {
@@ -151,7 +152,7 @@ async function routes(server: FastifyInstance) {
         },
       },
     },
-    async (request: SessionStreamRequest, reply: FastifyReply) => handleGetSessionStream(server, request, reply),
+    async (request: FastifyRequest<{ Querystring: SessionStreamQuery, Params: { sessionId: string } }>, reply: FastifyReply) => handleGetSessionStream(server, request, reply),
   );
 
   server.post(
@@ -172,7 +173,7 @@ async function routes(server: FastifyInstance) {
   );
 
   server.get(
-    "/sessions/:id/live-details",
+    "/sessions/:sessionId/live-details",
     {
       onRequest: [],
       schema: {
@@ -185,7 +186,7 @@ async function routes(server: FastifyInstance) {
         },
       },
     },
-    async (request: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) =>
+    async (request: FastifyRequest<{ Params: { sessionId: string } }>, reply: FastifyReply) =>
       handleGetSessionLiveDetails(server, request, reply),
   );
 

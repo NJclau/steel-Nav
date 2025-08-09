@@ -23,17 +23,18 @@ export async function handleCastSession(
   sessionService: SessionService,
   params: Record<string, string> | undefined,
 ): Promise<void> {
-  const id = request.url?.split("/sessions/")[1].split("/cast")[0];
+  const id = request.url?.split("/sessions/")[1]?.split("/cast")[0];
+  const deviceProfileSalt = request.headers['x-device-profile-salt'] as string;
 
-  if (!id) {
-    console.error("Cast Session ID not found");
+  if (!id || !deviceProfileSalt) {
+    console.error("Cast Session ID or Device Profile Salt not found in request");
     socket.destroy();
     return;
   }
 
-  const session = await sessionService.activeSession;
+  const session = await sessionService.getSession(id, deviceProfileSalt);
   if (!session) {
-    console.error(`Cast Session ${id} not found`);
+    console.error(`Cast Session ${id} not found or has expired`);
     socket.destroy();
     return;
   }

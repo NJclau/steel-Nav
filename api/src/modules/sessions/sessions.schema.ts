@@ -55,7 +55,7 @@ const CreateSession = z.object({
     .record(z.string(), z.any())
     .optional()
     .describe("Extra metadata to help initialize the session"),
-  credentials: SessionCredentials,
+  credentials: SessionCredentials.optional(),
 });
 
 const SessionDetails = z.object({

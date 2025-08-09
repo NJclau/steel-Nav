@@ -15,13 +15,20 @@ export const server = fastify({
   disableRequestLogging: true,
 });
 
+import { prometheusRegistry } from "./telemetry/prometheus.js";
+
 const setupServer = async () => {
+  server.get("/metrics", async (_req, reply) => {
+    reply.header("Content-Type", prometheusRegistry.contentType);
+    return prometheusRegistry.metrics();
+  });
+
   await server.register(fastifySensible);
   await server.register(fastifyCors, { origin: true });
   await server.register(steelBrowserPlugin, {
     fileStorage: {
       maxSizePerSession: 100 * MB,
-    }
+    },
   });
 };
 

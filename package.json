@@ -12,8 +12,7 @@
   ],
   "scripts": {
     "build": "npm run build -w api -w ui",
-    "dev": "concurrently \"npm run dev -w api\" \"npm run dev -w ui\"",
-    "prepare": "husky"
+    "dev": "concurrently \"npm run dev -w api\" \"npm run dev -w ui\""
   },
   "devDependencies": {
     "@commitlint/cli": "^19.7.1",

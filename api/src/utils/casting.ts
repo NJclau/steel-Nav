@@ -1,17 +1,23 @@
 import { Page } from "puppeteer-core";
+import { steel_navigation_failures_total } from "../telemetry/prometheus.js";
 import { NavigationEvent } from "../types/casting.js";
 
 export const navigatePage = async (event: NavigationEvent["event"], targetPage: Page): Promise<void> => {
-  if (event.action === "back") {
-    await targetPage.goBack();
-  } else if (event.action === "forward") {
-    await targetPage.goForward();
-  } else if (event.action === "refresh") {
-    await targetPage.reload();
-  } else if (event.url) {
-    const formattedUrl = event.url.startsWith("http") ? event.url : `https://${event.url}`;
+  try {
+    if (event.action === "back") {
+      await targetPage.goBack();
+    } else if (event.action === "forward") {
+      await targetPage.goForward();
+    } else if (event.action === "refresh") {
+      await targetPage.reload();
+    } else if (event.url) {
+      const formattedUrl = event.url.startsWith("http") ? event.url : `https://${event.url}`;
 
-    await targetPage.goto(formattedUrl);
+      await targetPage.goto(formattedUrl);
+    }
+  } catch (error) {
+    steel_navigation_failures_total.inc();
+    throw error;
   }
 };
 

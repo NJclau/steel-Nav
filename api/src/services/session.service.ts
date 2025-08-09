@@ -13,48 +13,40 @@ import { CookieData } from "./context/types.js";
 import { FileService } from "./file.service.js";
 import { SeleniumService } from "./selenium.service.js";
 import { TimezoneFetcher } from "./timezone-fetcher.service.js";
+import { steel_sessions_started_total } from "../telemetry/prometheus.js";
 import { deepMerge } from "../utils/context.js";
+import { redisClient } from "./redis.service.js";
+import { CryptoService } from "./crypto.service.js";
 
-type Session = SessionDetails & {
-  completion: Promise<void>;
-  complete: (value: void) => void;
-  proxyServer: IProxyServer | undefined;
-};
+// As per user feedback
+interface ComplianceContext {
+    country: 'RW';
+    requiresAttestation: boolean;
+}
 
-const sessionStats = {
-  duration: 0,
-  eventCount: 0,
-  timeout: 0,
-  creditsUsed: 0,
-  proxyTxBytes: 0,
-  proxyRxBytes: 0,
-};
+interface SessionExtra {
+    deviceProfile?: {
+      userAgent: string;
+      fingerprint: string;
+      salt: string; // The salt used for key derivation
+      userContext?: ComplianceContext;
+    };
+    // other extra fields
+}
 
-const defaultSession = {
-  status: "idle" as SessionDetails["status"],
-  websocketUrl: getBaseUrl("ws"),
-  debugUrl: getUrl("v1/sessions/debug"),
-  debuggerUrl: getUrl("v1/devtools/inspector.html"),
-  sessionViewerUrl: getBaseUrl(),
-  dimensions: { width: 1920, height: 1080 },
-  userAgent: "",
-  isSelenium: false,
-  proxy: "",
-  solveCaptcha: false,
-};
+// Session data stored in Redis (in encrypted form)
+type StoredSession = Omit<SessionDetails, 'completion' | 'complete' | 'proxyServer'>;
 
-export type ProxyFactory = (proxyUrl: string) => Promise<IProxyServer> | IProxyServer;
+const SESSION_TTL = 1800; // 30 minutes
 
 export class SessionService {
   private logger: FastifyBaseLogger;
   private cdpService: CDPService;
   private seleniumService: SeleniumService;
+  private cryptoService: CryptoService;
   private fileService: FileService;
   private timezoneFetcher: TimezoneFetcher;
-  public proxyFactory: ProxyFactory = (proxyUrl) => new ProxyServer(proxyUrl);
-
-  public pastSessions: Session[] = [];
-  public activeSession: Session;
+  public proxyFactory: (proxyUrl: string) => Promise<IProxyServer> | IProxyServer = (proxyUrl) => new ProxyServer(proxyUrl);
 
   constructor(config: {
     cdpService: CDPService;
@@ -66,17 +58,8 @@ export class SessionService {
     this.seleniumService = config.seleniumService;
     this.fileService = config.fileService;
     this.logger = config.logger;
+    this.cryptoService = new CryptoService();
     this.timezoneFetcher = new TimezoneFetcher(config.logger);
-    this.activeSession = {
-      id: uuidv4(),
-      createdAt: new Date().toISOString(),
-      ...defaultSession,
-      ...sessionStats,
-      userAgent: this.cdpService.getUserAgent() ?? "",
-      completion: Promise.resolve(),
-      complete: () => {},
-      proxyServer: undefined,
-    };
   }
 
   public async startSession(options: {
@@ -93,13 +76,14 @@ export class SessionService {
     extensions?: string[];
     timezone?: string;
     dimensions?: { width: number; height: number };
-    extra?: Record<string, Record<string, string>>;
-    credentials: CredentialsOptions;
+    extra?: SessionExtra;
+    credentials?: CredentialsOptions;
     skipFingerprintInjection?: boolean;
     userPreferences?: Record<string, any>;
   }): Promise<SessionDetails> {
+    steel_sessions_started_total.inc();
     const {
-      sessionId,
+      sessionId: requestedSessionId,
       proxyUrl,
       userAgent,
       sessionContext,
@@ -114,152 +98,131 @@ export class SessionService {
       userPreferences,
     } = options;
 
-    // start fetching timezone as early as possible
-    let timezonePromise: Promise<string>;
-    if (options.timezone) {
-      timezonePromise = Promise.resolve(options.timezone);
-    } else if (proxyUrl) {
-      timezonePromise = this.timezoneFetcher.getTimezone(
-        proxyUrl,
-        env.DEFAULT_TIMEZONE || Intl.DateTimeFormat().resolvedOptions().timeZone,
-      );
-    } else {
-      timezonePromise = Promise.resolve(
-        env.DEFAULT_TIMEZONE || Intl.DateTimeFormat().resolvedOptions().timeZone,
-      );
+    const sessionId = requestedSessionId || uuidv4();
+
+    if (!extra?.deviceProfile?.salt) {
+        throw new Error("Device profile salt is required to start a session.");
     }
+    const deviceProfileSalt = extra.deviceProfile.salt;
 
-    const sessionInfo = await this.resetSessionInfo({
-      id: sessionId || uuidv4(),
-      status: "live",
-      proxy: proxyUrl,
-      solveCaptcha: false,
-      dimensions,
-      isSelenium,
-    });
+    // The rest of the browser launching logic remains, but it operates on a local session object
+    // rather than a class-level `this.activeSession`.
 
-    const userDataDir = path.join(os.tmpdir(), sessionInfo.id);
-    await mkdir(userDataDir, { recursive: true });
-
-    if (proxyUrl) {
-      this.activeSession.proxyServer = await this.proxyFactory(proxyUrl);
-      await this.activeSession.proxyServer.listen();
-    }
-
-    const defaultUserPreferences = {
-      plugins: {
-        always_open_pdf_externally: true,
-        plugins_disabled: ["Chrome PDF Viewer"],
-      },
+    const sessionInfo: StoredSession = {
+        id: sessionId,
+        status: 'live',
+        proxy: proxyUrl,
+        solveCaptcha: false,
+        dimensions: dimensions || { width: 1920, height: 1080 },
+        isSelenium: !!isSelenium,
+        createdAt: new Date().toISOString(),
+        duration: 0,
+        eventCount: 0,
+        timeout: 0,
+        creditsUsed: 0,
+        proxyTxBytes: 0,
+        proxyRxBytes: 0,
+        // These URLs are for client-side reference
+        websocketUrl: getBaseUrl("ws"),
+        debugUrl: getUrl(`v1/sessions/${sessionId}/debug`),
+        debuggerUrl: getUrl("v1/devtools/inspector.html"),
+        sessionViewerUrl: getBaseUrl(),
+        userAgent: userAgent || this.cdpService.getUserAgent() || "",
     };
 
-    const mergedUserPreferences = userPreferences
-      ? deepMerge(defaultUserPreferences, userPreferences)
-      : defaultUserPreferences;
+    await this.updateSession(sessionId, deviceProfileSalt, sessionInfo);
+
+    const userDataDir = path.join(os.tmpdir(), sessionId);
+    await mkdir(userDataDir, { recursive: true });
+
+    let proxyServer: IProxyServer | undefined;
+    if (proxyUrl) {
+      proxyServer = await this.proxyFactory(proxyUrl);
+      await proxyServer.listen();
+    }
+
+    const timezonePromise = options.timezone
+      ? Promise.resolve(options.timezone)
+      : proxyUrl
+      ? this.timezoneFetcher.getTimezone(proxyUrl, env.DEFAULT_TIMEZONE || Intl.DateTimeFormat().resolvedOptions().timeZone)
+      : Promise.resolve(env.DEFAULT_TIMEZONE || Intl.DateTimeFormat().resolvedOptions().timeZone);
 
     const browserLauncherOptions: BrowserLauncherOptions = {
-      options: {
-        headless: env.CHROME_HEADLESS,
-        proxyUrl: this.activeSession.proxyServer?.url,
-      },
+      options: { headless: env.CHROME_HEADLESS, proxyUrl: proxyServer?.url },
       sessionContext,
       userAgent,
       blockAds,
       extensions: extensions || [],
       logSinkUrl,
       timezone: timezonePromise,
-      dimensions,
+      dimensions: sessionInfo.dimensions,
       userDataDir,
-      userPreferences: mergedUserPreferences,
-      extra,
+      userPreferences: deepMerge({ plugins: { always_open_pdf_externally: true, plugins_disabled: ["Chrome PDF Viewer"] } }, userPreferences || {}),
+      extra: extra as Record<string, Record<string, string>> | undefined, // Cast needed for compatibility
       credentials,
       skipFingerprintInjection,
     };
 
     if (isSelenium) {
-      await this.cdpService.shutdown();
-      await this.seleniumService.launch(browserLauncherOptions);
-
-      Object.assign(this.activeSession, {
-        websocketUrl: "",
-        debugUrl: "",
-        sessionViewerUrl: "",
-        userAgent:
-          userAgent ||
-          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-      });
-
-      return this.activeSession;
+        await this.cdpService.shutdown();
+        await this.seleniumService.launch(browserLauncherOptions);
     } else {
-      await this.cdpService.startNewSession(browserLauncherOptions);
-
-      Object.assign(this.activeSession, {
-        websocketUrl: getBaseUrl("ws"),
-        debugUrl: getUrl("v1/sessions/debug"),
-        debuggerUrl: getUrl("v1/devtools/inspector.html"),
-        sessionViewerUrl: getBaseUrl(),
-        userAgent:
-          this.cdpService.getUserAgent() ||
-          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-      });
+        await this.cdpService.startNewSession(browserLauncherOptions);
     }
 
-    return this.activeSession;
+    return sessionInfo as SessionDetails;
   }
 
-  public async endSession(): Promise<SessionDetails> {
-    this.activeSession.complete();
-    this.activeSession.status = "released";
-    this.activeSession.duration =
-      new Date().getTime() - new Date(this.activeSession.createdAt).getTime();
-
-    if (this.activeSession.proxyServer) {
-      this.activeSession.proxyTxBytes = this.activeSession.proxyServer.txBytes;
-      this.activeSession.proxyRxBytes = this.activeSession.proxyServer.rxBytes;
+  public async endSession(sessionId: string, deviceProfileSalt: string): Promise<StoredSession> {
+    const session = await this.getSession(sessionId, deviceProfileSalt);
+    if (!session) {
+        throw new Error(`Session with ID ${sessionId} not found.`);
     }
 
-    if (this.activeSession.isSelenium) {
+    session.status = "released";
+    session.duration = new Date().getTime() - new Date(session.createdAt).getTime();
+
+    if (session.isSelenium) {
       this.seleniumService.close();
       await this.cdpService.launch();
     } else {
       await this.cdpService.endSession();
     }
 
-    const releasedSession = this.activeSession;
-
-    await this.resetSessionInfo({
-      id: uuidv4(),
-      status: "idle",
-    });
-
-    this.pastSessions.push(releasedSession);
-
-    return releasedSession;
+    await this.updateSession(sessionId, deviceProfileSalt, session);
+    return session;
   }
 
-  private async resetSessionInfo(overrides?: Partial<SessionDetails>): Promise<SessionDetails> {
-    this.activeSession.complete();
+  public async getSession(sessionId: string, deviceProfileSalt: string): Promise<StoredSession | null> {
+    const redisKey = `steel:session:${sessionId}`;
+    const encryptedData = await redisClient.get(redisKey);
 
-    await this.activeSession.proxyServer?.close(true);
-    this.activeSession.proxyServer = undefined;
+    if (!encryptedData) {
+      return null;
+    }
 
-    const { promise, resolve } = Promise.withResolvers<void>();
-    this.activeSession = {
-      id: uuidv4(),
-      ...defaultSession,
-      ...overrides,
-      ...sessionStats,
-      userAgent: this.cdpService.getUserAgent() ?? "",
-      createdAt: new Date().toISOString(),
-      completion: promise,
-      complete: resolve,
-      proxyServer: undefined,
-    };
+    const payload = JSON.parse(encryptedData);
+    const decryptedData = await this.cryptoService.decrypt(payload, deviceProfileSalt);
 
-    return this.activeSession;
+    return JSON.parse(decryptedData) as StoredSession;
   }
 
-  public setProxyFactory(factory: ProxyFactory) {
-    this.proxyFactory = factory;
+  private async updateSession(sessionId: string, deviceProfileSalt: string, sessionData: StoredSession): Promise<void> {
+    const redisKey = `steel:session:${sessionId}`;
+    const encryptedPayload = await this.cryptoService.encrypt(JSON.stringify(sessionData), deviceProfileSalt);
+
+    await redisClient.set(redisKey, JSON.stringify(encryptedPayload), 'EX', SESSION_TTL);
+
+    // Post-set TTL verification
+    const ttl = await redisClient.ttl(redisKey);
+    if (ttl <= 0) {
+        this.logger.error(`Failed to set TTL for session ${sessionId}.`);
+        // You might want to add a retry or a cleanup mechanism here.
+        throw new Error('Redis TTL not set');
+    }
+  }
+
+  public getCryptoService(): CryptoService {
+    return this.cryptoService;
   }
 }
